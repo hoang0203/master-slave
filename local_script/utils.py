@@ -16,19 +16,15 @@ def render_sql(sql_home: Environment, template_name: str, context: dict) -> str:
 
 def execute_query(raw_sql: str, conn_str: str):
 
-    # 4. Cắt kịch bản thành từng batch nhỏ (Tách theo chữ GO)
-    # Regex này tìm chữ GO đứng một mình trên 1 dòng
     batches = re.split(r'(?i)^\s*GO\s*$', raw_sql, flags=re.MULTILINE)
 
     try:
         conn = pyodbc.connect(conn_str, autocommit=True)
         cursor = conn.cursor()
 
-        # 5. Chạy từng batch một
         for batch in batches:
             sql_command = batch.strip()
             if sql_command: # Nếu lệnh không rỗng
-                # print(f"Đang thực thi batch:\n{sql_command[:50]}...")
                 print(f"Đang thực thi batch:\n{sql_command}")
                 print(conn_str)
                 cursor.execute(sql_command)
