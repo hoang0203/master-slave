@@ -19,6 +19,8 @@ pip-delete-this-directory.txt
 *.pem
 *.key
 docker-compose.override.yml
+docker-compose.node*.yml
+!docker-compose.node_template.yml
 
 # ==========================================
 # 3. Database & Backup Files
@@ -56,4 +58,3 @@ Thumbs.db
 # ==========================================
 text.txt
 readme.md
-haproxy_consul/

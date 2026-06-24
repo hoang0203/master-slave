@@ -1,0 +1,52 @@
+services:
+  consul_server:
+    image: hashicorp/consul:latest
+    container_name: consul_server
+    ports:
+      - "${CONSUL_EXTERNAL_PORT}:${CONSUL_INTERNAL_PORT}"
+    command: "agent -dev -client 0.0.0.0"
+    networks:
+      - shared-cluster-net
+
+  haproxy:
+    image: haproxy:latest
+    user: root
+    container_name: haproxy_sql
+    ports:
+      - "${HA_INPUT_PORT}:1433" 
+      - "${HA_OUTPUT_PORT}:1434" 
+      - "8404:8404"
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - shared-cluster-net
+
+  watcher:
+    build: ./script
+    container_name: sql_watcher
+    env_file:
+      - .env  # 🌟 MỚI: Thống nhất rule nạp biến môi trường vào RAM
+    volumes:
+      - ./script:/app
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - shared-cluster-net
+    command: python -u watcher.py
+
+  sql-agent:
+    build: ./script
+    container_name: sql_agent
+    env_file:
+      - .env  # 🌟 MỚI: Thống nhất rule nạp biến môi trường vào RAM
+    environment:
+      - DB_HOST=haproxy  # Giữ lại biến đặc thù này để ghi đè/bổ sung nếu cần
+    volumes:
+      - ./script:/app
+    networks:
+      - shared-cluster-net
+    command: python -u sql_agent.py
+      
+networks:
+  shared-cluster-net:
+    external: true
+    name: sql_alwayson_net

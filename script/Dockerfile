@@ -21,7 +21,7 @@ RUN apt-get update \
 
 # 5. Cài đặt thư viện Python (BỔ SUNG THƯ VIỆN SCHEDULE)
 # Giữ nguyên 'pyodbc', 'docker', 'python-dotenv' và thêm 'schedule' để hẹn giờ backup
-RUN pip install --no-cache-dir pyodbc docker python-dotenv schedule
+RUN pip install --no-cache-dir pyodbc docker python-dotenv schedule requests
 
 WORKDIR /app
 
