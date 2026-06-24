@@ -2,67 +2,38 @@ import os
 import re
 
 import pyodbc
+import requests
 
 
 from dotenv import load_dotenv
 from jinja2 import Environment, FileSystemLoader
 
+from local_script.utils import render_sql, execute_query, get_sql_nodes_from_consul
+
+
 load_dotenv(override=True)
 
-PORT_LIST = os.getenv("PORT_LIST")
 DB_NAME = os.getenv("DB_NAME")
 MSSQL_PASSWORD = os.getenv("MSSQL_PASSWORD")
-SERVER_LIST = os.getenv("SERVER_LIST")
 DOCKER_SHARE_PATH = os.getenv("DOCKER_SHARE_PATH")
 CLUSTER_NAME = os.getenv("CLUSTER_NAME")
+CONSUL_EXTERNAL_PORT = os.getenv("CONSUL_EXTERNAL_PORT")
 
 STEP = ['step1','step2','step3','step4']
 
 SQL_HOME = Environment(loader=FileSystemLoader('sql\manual\setup'))
 
-def render_sql(template_name: str, context: dict) -> str:
-    """
-    template_name: Tên file sql (ví dụ: 'backup.sql')
-    context: Dictionary chứa các tham số (ví dụ: {'db_name': 'my_db', 'path': '/tmp/a.bak'})
-    """
-    template = SQL_HOME.get_template(template_name)
-    return template.render(context)
 
-def execute_query(raw_sql: str, conn_str: str):
-
-    # 4. Cắt kịch bản thành từng batch nhỏ (Tách theo chữ GO)
-    # Regex này tìm chữ GO đứng một mình trên 1 dòng
-    batches = re.split(r'(?i)^\s*GO\s*$', raw_sql, flags=re.MULTILINE)
-
-    try:
-        conn = pyodbc.connect(conn_str, autocommit=True)
-        cursor = conn.cursor()
-
-        # 5. Chạy từng batch một
-        for batch in batches:
-            sql_command = batch.strip()
-            if sql_command: # Nếu lệnh không rỗng
-                # print(f"Đang thực thi batch:\n{sql_command[:50]}...")
-                print(f"Đang thực thi batch:\n{sql_command}")
-                cursor.execute(sql_command)
-                while cursor.nextset():
-                    pass
-        print("✅ Đã chạy kịch bản SQL thành công!")
-        
-    except Exception as e:
-        print(f"❌ Lỗi khi chạy SQL: {e}")
-    finally:
-        if 'conn' in locals():
-            conn.close()
-                
-                
 if __name__ == "__main__":
-    servers = SERVER_LIST.split(";")
-    ports = PORT_LIST.split(";")
+    print("🔍 Đang hỏi tổng đài Consul để lấy danh sách SQL Node...\n" + "-"*55)
+    server_type = ['mssql-none']
+    nodes = get_sql_nodes_from_consul(server_type=server_type, port=CONSUL_EXTERNAL_PORT)
     online_servers = []
     conn_strs = []
     # get all connection strings
-    for server, port in zip(servers, ports):
+    for pair in nodes:
+        server = pair['server']
+        port = pair['port']
         conn_str =f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER=localhost,{port};DATABASE=master;UID=sa;PWD={MSSQL_PASSWORD};TrustServerCertificate=yes;"
         try:
             conn = pyodbc.connect(conn_str, timeout=2)
@@ -81,7 +52,7 @@ if __name__ == "__main__":
                             "SERVER": server, 
                             "DOCKER_SHARE_PATH": DOCKER_SHARE_PATH
                         }
-                sql = render_sql(f'{folder}/{folder}.sql', context)
+                sql = render_sql(SQL_HOME, f'{folder}/{folder}.sql', context)
                 execute_query(sql, conn_str)
         
         elif folder == 'step2':
@@ -93,7 +64,7 @@ if __name__ == "__main__":
                                 "SERVER": another, 
                                 "DOCKER_SHARE_PATH": DOCKER_SHARE_PATH
                             }
-                    sql = render_sql(f'{folder}/{folder}.sql', context)
+                    sql = render_sql(SQL_HOME, f'{folder}/{folder}.sql', context)
                     execute_query(sql, conn_str)
                     
         elif folder == 'step3':
@@ -102,7 +73,7 @@ if __name__ == "__main__":
                         'DB_NAME': DB_NAME,
                         "DOCKER_SHARE_PATH": DOCKER_SHARE_PATH
                     }
-            sql = render_sql(f'{folder}/{folder}.sql', context)
+            sql = render_sql(SQL_HOME, f'{folder}/{folder}.sql', context)
             execute_query(sql, conn_str)
                    
         elif folder == 'step4':
@@ -113,8 +84,8 @@ if __name__ == "__main__":
                             'DB_NAME': DB_NAME
                         }
                 if idx == 0:
-                    sql = render_sql(f'{folder}/master.sql', context)
+                    sql = render_sql(SQL_HOME, f'{folder}/master.sql', context)
                 else:
-                    sql = render_sql(f'{folder}/slave.sql', context)
+                    sql = render_sql(SQL_HOME, f'{folder}/slave.sql', context)
                     
                 execute_query(sql, conn_str)

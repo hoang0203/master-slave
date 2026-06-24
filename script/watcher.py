@@ -1,10 +1,10 @@
 import os
-import time
-import socket
 import sys
+import time
 
 import docker
 import pyodbc
+import requests
 
 
 from dotenv import load_dotenv
@@ -22,69 +22,34 @@ DB_PASSWORD = os.getenv("MSSQL_PASSWORD")
 SERVER_LIST = os.getenv("SERVER_LIST")
 GRACE_PERIOD = int(os.getenv("GRACE_PERIOD_SECONDS", 900))
 CLUSTER_NAME = os.getenv("CLUSTER_NAME")
+CONSUL_INTERNAL_PORT = os.getenv("CONSUL_INTERNAL_PORT")
+CONSUL_URL = f'http://consul_server:{CONSUL_INTERNAL_PORT}/v1/catalog/service'
 
-nodes = {}
-for key in SERVER_LIST.split(';'):
-    nodes[key] = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={key},1433;UID=sa;PWD={DB_PASSWORD};TrustServerCertificate=yes;"
+known_nodes_cache = {}
 
 # Dictionary lưu thời gian các node bị chết: { 'sql_node2': 1690001000.0 }
 dead_nodes_timer = {}
 primary_fail_count = 0
 MAX_RETRIES = 3
 
-def send_haproxy_command(cmd_text):
-    """Helper mở socket, bắn 1 lệnh duy nhất rồi đóng để đúng chuẩn HAProxy API"""
-    socket_path = "/shared_socket/haproxy.sock"
+def discover_nodes_from_consul():
+    """Tự động đồng bộ danh sách IP và Node từ các dịch vụ đăng ký trên Consul"""
+    global known_nodes_cache
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.connect(socket_path)
-            client.sendall(f"{cmd_text}\n".encode('utf-8'))
-            client.recv(1024) # Nhận phản hồi công nhận từ HAProxy để giải phóng hàng chờ
-        return True
+        for role in ["mssql-primary", "mssql-replica"]:
+            resp = requests.get(f"{CONSUL_URL}/{role}", timeout=3)
+            if resp.status_code == 200:
+                for service in resp.json():
+                    raw_id = service['ServiceID']
+                    # Tách lấy tên gốc container (sql_node1_1719230000 -> sql_node1)
+                    node_name = raw_id.rsplit('_', 1)[0]
+                    node_ip = service['ServiceAddress']
+
+                    # Sinh chuỗi kết nối động dựa trên IP Consul trả về
+                    known_nodes_cache[node_name] = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={node_ip},1433;UID=sa;PWD={DB_PASSWORD};TrustServerCertificate=yes;"
     except Exception as e:
-        print(f"❌ Lỗi gửi lệnh '{cmd_text.strip()}': {e}")
-        return False
+        print(f"[-] Lỗi đồng bộ danh sách từ Consul: {e}")
 
-def update_haproxy_routing(primary_node_name, alive_nodes):
-    """
-    Cập nhật trực tiếp sơ đồ định tuyến trên HAProxy qua Unix Socket.
-    """
-    all_nodes = [x.replace('sql_','') for x in SERVER_LIST.split(';')]
-    alive_nodes_clean = [x.replace('sql_','') for x in alive_nodes] # Chuẩn hóa tên
-    primary_node_name = primary_node_name.lower().strip()
-    
-    if primary_node_name not in all_nodes:
-        print(f"❌ Tên node '{primary_node_name}' không hợp lệ trong danh sách HAProxy.")
-        return False
-
-    print(f"🔄 Đang tiến hành bẻ lái HAProxy: Xác định {primary_node_name.upper()} là Primary...")
-
-    for node in all_nodes:
-        # Trường hợp 1: Node đã chết hoặc mất kết nối -> Đóng toàn bộ
-        if node not in alive_nodes_clean:
-            write_state = "maint"
-            read_state = "maint"
-        # Trường hợp 2: Node là Primary -> Mở ghi, Đóng đọc
-        elif node == primary_node_name:
-            write_state = "ready"
-            read_state = "maint"
-        # Trường hợp 3: Node là Slave còn sống -> Đóng ghi, Mở đọc
-        else:
-            write_state = "maint"
-            read_state = "ready"
-        
-        # Tạo kết nối riêng biệt cho từng cổng của từng Node để tránh Broken Pipe
-        cmd_write = f"set server mssql_primary_back/{node} state {write_state}"
-        send_haproxy_command(cmd_write)
-        
-        cmd_read = f"set server mssql_read_back/{node} state {read_state}"
-        send_haproxy_command(cmd_read)
-        
-        print(f" -> {node}: Cổng Ghi = {write_state.upper()} | Cổng Đọc = {read_state.upper()}")
-        
-    print("💪 HAProxy đã cập nhật sơ đồ định tuyến mới thành công!")
-    return True
-    
 def check_node_alive(conn_str):
     try:
         conn = pyodbc.connect(conn_str, timeout=2)
@@ -100,7 +65,7 @@ def get_cluster_state(alive_nodes):
     
     for node in alive_nodes:
         try:
-            conn = pyodbc.connect(nodes[node], timeout=2)
+            conn = pyodbc.connect(known_nodes_cache[node], timeout=2)
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT 
@@ -143,7 +108,7 @@ def get_cluster_state(alive_nodes):
 
 def execute_sql_on_node(node, query):
     try:
-        conn = pyodbc.connect(nodes[node], timeout=5)
+        conn = pyodbc.connect(known_nodes_cache[node], timeout=5)
         conn.autocommit = True
         cursor = conn.cursor()
         cursor.execute(query)
@@ -190,8 +155,16 @@ def main():
     last_known_primary = None
 
     while True:
-        all_nodes = list(nodes.keys())
-        alive_nodes = [name for name, conn_str in nodes.items() if check_node_alive(conn_str)]
+        # Tự động nạp node mới/cập nhật IP từ Consul
+        discover_nodes_from_consul()
+        
+        if not known_nodes_cache:
+            print("⏳ Hệ thống chưa phát hiện Node nào đăng ký trên Consul. Đang chờ...")
+            time.sleep(5)
+            continue
+        
+        all_nodes = list(known_nodes_cache.keys())
+        alive_nodes = [name for name, conn_str in known_nodes_cache.items() if check_node_alive(conn_str)]
         dead_nodes = [n for n in all_nodes if n not in alive_nodes]
         
         # 1. CẬP NHẬT ĐỒNG HỒ GRACE PERIOD CHO CÁC NODE CHẾT
@@ -212,7 +185,6 @@ def main():
         # Lưu lại primary hiện tại nếu nó còn sống
         if primary:
             last_known_primary = primary
-            update_haproxy_routing(last_known_primary.replace("sql_",""), alive_nodes)
             primary_fail_count = 0 # Reset đếm ngược Failover
 
         state = (
@@ -235,7 +207,7 @@ def main():
                 fence_network(last_known_primary)
 
                 new_primary = sync_slaves[0] if sync_slaves else (async_slaves[0] if async_slaves else None)
-                update_haproxy_routing(new_primary.replace("sql_",""), alive_nodes)
+                
                 
                 if new_primary:
                     if force_failover(new_primary):
@@ -265,6 +237,8 @@ def main():
                     finally:
                         # Xóa khỏi timer để không gửi lệnh remove liên tục
                         del dead_nodes_timer[dead_node]
+                        if dead_node in known_nodes_cache:
+                            del known_nodes_cache[dead_node]
 
         # Xử lý Case 2 thông thường (Mất Sync Slave)
         if state == (True, False, True):

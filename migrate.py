@@ -9,7 +9,8 @@ from py_flyway_tool import PyFlyway  # Import công cụ tự chế
 
 load_dotenv(override=True)
 
-SERVER_NAME = "localhost,14340" # Chú ý: pyodbc thường dùng dấu phẩy cho port
+PORT = os.getenv("HA_INPUT_PORT")
+SERVER_NAME = f"localhost,{PORT}" # Chú ý: pyodbc thường dùng dấu phẩy cho port
 DB_USER = "sa"
 DB_PASSWORD = os.getenv("MSSQL_PASSWORD")
 DB_NAME = os.getenv("DB_NAME")

@@ -8,16 +8,16 @@ import schedule
 from datetime import datetime
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 class BaseAgent:
     def __init__(self):
         # Đọc cấu hình từ .env
         self.mssql_password = os.getenv("MSSQL_PASSWORD")
         self.db_name = os.getenv("DB_NAME", "master_slave_demo")
-        self.db_host = os.getenv("DB_HOST", "localhost")
-        self.ha_internal_write_port = os.getenv("HA_INTERNAL_WRITE_PORT", "1433")   # Cổng Ghi (Primary)
-        self.ha_internal_read_port = os.getenv("HA_INTERNAL_READ_PORT", "1434")  # Cổng Đọc (Secondary)
+        self.db_host = os.getenv("DB_HOST")
+        self.ha_internal_write_port = os.getenv("HA_INTERNAL_WRITE_PORT")   # Cổng Ghi (Primary)
+        self.ha_internal_read_port = os.getenv("HA_INTERNAL_READ_PORT")  # Cổng Đọc (Secondary)
         self.base_path = os.path.join(os.getenv("DOCKER_SHARE_PATH"), "backup")
 
         # Khởi tạo chuỗi kết nối

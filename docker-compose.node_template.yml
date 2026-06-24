@@ -1,0 +1,43 @@
+services:
+  sql-node{{ NODE_NUMBER }}:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sql_node{{ NODE_NUMBER }}
+    hostname: sql_node{{ NODE_NUMBER }}
+    env_file:
+      - .env  # Nạp toàn bộ cấu hình từ file .env vào SQL Container
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=${MSSQL_PASSWORD}  # Bắt buộc giữ vì tên biến trong .env khác với biến môi trường của Microsoft
+      - MSSQL_AGENT_ENABLED=True
+      - MSSQL_ENABLE_HADR=Y
+    ports:
+      - "{{ PORT }}:1433"
+    volumes:
+      - ${DATA_BASE_PATH}/node{{ NODE_NUMBER }}:${DOCKER_DATA_PATH}
+      - ${DATA_BASE_PATH}/shared:${DOCKER_SHARE_PATH}
+    networks:
+      - shared-cluster-net
+
+  sidecar_node{{ NODE_NUMBER }}:
+    build:
+      context: ./script
+      dockerfile: Dockerfile.sidecar
+    container_name: sidecar_node{{ NODE_NUMBER }}
+    depends_on:
+      - sql-node{{ NODE_NUMBER }}
+    env_file:
+      - .env  # Thần chú giúp nạp ĐỦ: DB_NAME, CLUSTER_NAME, MSSQL_PASSWORD, GRACE_PERIOD_SECONDS...
+    environment:
+      - NODE_NAME=sql_node{{ NODE_NUMBER }}  # Dùng Jinja ghi đè giá trị tĩnh 'sql_node' trong file .env
+      - NODE_IP=sql_node{{ NODE_NUMBER }}    # Dùng Jinja ghi đè giá trị tĩnh '127.0.0.1' trong file .env
+      - CONTAINER_NAME=sql_node{{ NODE_NUMBER }}
+      - OUT_PORT={{ PORT }}
+    volumes:
+      - ./script:/app  # Tuyệt chiêu mount thư mục code để sửa hot-fix không cần build lại Image
+    networks:
+      - shared-cluster-net
+
+networks:
+  shared-cluster-net:
+    external: true
+    name: sql_alwayson_net
