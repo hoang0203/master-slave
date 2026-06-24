@@ -1,0 +1,59 @@
+# ==========================================
+# 1. Môi trường Python & Thư viện
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+env/
+.env_venv/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ==========================================
+# 2. File Cấu hình & Bảo mật (CỰC KỲ QUAN TRỌNG)
+# ==========================================
+# Tuyệt đối không push mật khẩu MSSQL hay API Keys lên Github
+.env
+.env.*
+*.pem
+*.key
+docker-compose.override.yml
+
+# ==========================================
+# 3. Database & Backup Files
+# ==========================================
+# Bỏ qua các file data và backup cục bộ của SQL Server
+*.mdf
+*.ldf
+*.ndf
+*.bak
+*.trn
+*.tm
+/data/
+/mssql_data/
+/shared_socket/
+*.sock
+
+# ==========================================
+# 4. Logs & Caches
+# ==========================================
+*.log
+logs/
+.haproxy_cache/
+.consul_data/
+
+# ==========================================
+# 5. IDE & Hệ điều hành
+# ==========================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ==========================================
+# 6. Tạm thời
+# ==========================================
+text.txt
+readme.md
+haproxy_consul/

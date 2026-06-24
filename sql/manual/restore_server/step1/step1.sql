@@ -1,0 +1,4 @@
+IF EXISTS (SELECT * FROM sys.availability_groups WHERE name = '{{ CLUSTER_NAME }}')
+BEGIN
+    DROP AVAILABILITY GROUP [{{ CLUSTER_NAME }}];
+END
